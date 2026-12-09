@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tibber Strom &amp; Preise</title>
+<style>
+/* VOICE: ruhiges Arbeits-Dashboard, Zahlen zuerst
+   IDEA: Anzeige wie ein Zählerschrank-Display – Preis jetzt, Live-Leistung, Verlauf
+   PICTURE: Preisverlauf heute/morgen als Balken nach Tibber-Preisstufe
+   COLOUR/TYPE: Nachtblau-Band, weiße Karten, Blau = günstig, Orange = teuer; Inter/System
+   LAYOUT: Kopfband mit Kennzahlen, darunter Preis, Live, Verbrauch untereinander */
+:root{color-scheme:light;--band:#0f1b3d;--bandInk:#f2f5fb;--acc:#36c2e0;
+ --bg:#eef1f5;--card:#ffffff;--ink:#151a24;--mut:#5d6676;--line:#e3e7ee;--s1:#257de0;--s2:#f47230;
+ --vc:#1d5fb4;--c:#79a9e6;--n:#b4bac4;--e:#f29a55;--ve:#d4501c;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;
+ --bg:#0e1320;--card:#171d2c;--ink:#e9edf4;--mut:#9aa3b4;--line:#262e40;--s1:#338ced;--s2:#e76624;
+ --vc:#4f97ea;--c:#7aa7dd;--n:#6b7385;--e:#e08848;--ve:#eb6a3a;--bad:#ff8a80}}
+:root[data-theme=dark]{color-scheme:dark;
+ --bg:#0e1320;--card:#171d2c;--ink:#e9edf4;--mut:#9aa3b4;--line:#262e40;--s1:#338ced;--s2:#e76624;
+ --vc:#4f97ea;--c:#7aa7dd;--n:#6b7385;--e:#e08848;--ve:#eb6a3a;--bad:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,"Segoe UI",system-ui,-apple-system,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button,select,input{font:inherit;color:inherit}
+.btn{min-height:40px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#06202a;font-weight:600}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+
+<style>
+header{background:var(--band);color:var(--bandInk);padding:20px max(4vw,16px) 26px}
+.top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;max-width:1240px;margin:0 auto}
+h1{margin:0;font-size:clamp(24px,3vw,32px);line-height:1.1;font-weight:700}
+.sub{color:#aab6d3;font-size:14px}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tools select,.tools .btn{background:#1b2a56;border-color:#2c3d70;color:var(--bandInk);min-height:40px;border-radius:8px;padding:6px 10px}
+.kpis{max-width:1240px;margin:18px auto 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi{background:#16244c;border-radius:12px;padding:12px 14px}
+.kpi .l{font-size:13px;color:#aab6d3}
+.kpi .v{font-size:clamp(24px,3vw,32px);font-weight:700;line-height:1.15;white-space:nowrap;font-variant-numeric:tabular-nums}
+.kpi .v small{font-size:15px;font-weight:500;color:#c9d3ea;margin-left:3px}
+.kpi .h{font-size:13px;color:#c9d3ea;line-height:1.35}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:1px}
+</style>
+<header>
+ <div class="top">
+  <div><h1>Strom &amp; Preise</h1><div class="sub" id="sub">Tibber · nicht verbunden</div></div>
+  <div class="tools">
+   <select id="homeSel" aria-label="Zuhause wählen" hidden></select>
+   <button class="btn" id="refreshBtn" type="button" hidden>Aktualisieren</button>
+   <button class="btn" id="setBtn" type="button">Token</button>
+  </div>
+ </div>
+ <div class="kpis" id="kpis">
+  <div class="kpi"><div class="l">Preis jetzt</div><div class="v" id="kNow">–</div><div class="h" id="kNowH">&nbsp;</div></div>
+  <div class="kpi"><div class="l">Günstigster Zeitpunkt (ab jetzt)</div><div class="v" id="kMin">–</div><div class="h" id="kMinH">&nbsp;</div></div>
+  <div class="kpi"><div class="l">Ø Preis heute</div><div class="v" id="kAvg">–</div><div class="h" id="kAvgH">&nbsp;</div></div>
+  <div class="kpi"><div class="l">Verbrauch heute</div><div class="v" id="kDay">–</div><div class="h" id="kDayH">&nbsp;</div></div>
+  <div class="kpi"><div class="l">Kosten heute</div><div class="v" id="kCost">–</div><div class="h" id="kCostH">&nbsp;</div></div>
+  <div class="kpi"><div class="l" id="kMonL">Kosten Monat</div><div class="v" id="kMon">–</div><div class="h" id="kMonH">&nbsp;</div></div>
+  <div class="kpi" id="kLiveBox" hidden><div class="l">Leistung live</div><div class="v" id="kLive">–</div><div class="h" id="kLiveH">&nbsp;</div></div>
+ </div>
+</header>
+
+<style>
+main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 40px;display:grid;gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+.ch{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+h2{margin:0;font-size:19px;line-height:1.25}
+.note{color:var(--mut);font-size:13px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:6px 12px;min-height:36px;cursor:pointer;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.fig{position:relative;height:300px}
+.fig.sm{height:220px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mut);margin-top:8px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.msg{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+.msg.err{border-color:var(--bad);color:var(--bad)}
+#setup{max-width:640px}
+#setup label{display:block;font-weight:600;margin:12px 0 6px}
+#setup input[type=password],#setup input[type=text]{width:100%;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mut);margin-top:10px}
+a{color:var(--s1)}
+</style>
+<main>
+ <div id="msg" class="msg" hidden></div>
+
+ <section class="card" id="setup">
+  <h2>Mit Tibber verbinden</h2>
+  <p class="note">Persönlichen Zugriffstoken auf <a href="https://developer.tibber.com/settings/access-token" target="_blank" rel="noopener">developer.tibber.com</a> erzeugen (mit deinem Tibber-Konto anmelden) und hier einfügen. Der Token geht nur direkt an die Tibber-API.</p>
+  <label for="tok">Access-Token</label>
+  <input id="tok" type="password" autocomplete="off" spellcheck="false" placeholder="Persönlichen Tibber-Token einfügen">
+  <label class="chk"><input type="checkbox" id="remember" checked> Token in diesem Browser merken</label>
+  <div class="row">
+   <button class="btn pri" id="goBtn" type="button">Verbinden</button>
+   <button class="btn" id="demoBtn" type="button">Mit Tibber-Demodaten testen</button>
+   <button class="btn" id="forgetBtn" type="button" hidden>Token löschen</button>
+  </div>
+ </section>
+
+ <section class="card" id="priceCard" hidden>
+  <div class="ch">
+   <div><h2>Strompreis heute &amp; morgen</h2><div class="note" id="priceNote">ct/kWh inkl. Steuern und Abgaben</div></div>
+   <div class="seg" role="group" aria-label="Auflösung">
+    <button type="button" data-res="QUARTER_HOURLY" aria-pressed="true">15 min</button>
+    <button type="button" data-res="HOURLY" aria-pressed="false">Stunde</button>
+   </div>
+  </div>
+  <div class="fig"><canvas id="cPrice" aria-label="Strompreis als Balkendiagramm"></canvas></div>
+  <div class="legend" id="lvlLegend"></div>
+ </section>
+
+ <section class="card" id="liveCard" hidden>
+  <div class="ch"><div><h2>Leistung live</h2><div class="note" id="liveNote">Tibber Pulse · verbinde …</div></div></div>
+  <div class="fig sm"><canvas id="cLive" aria-label="Live-Leistung als Liniendiagramm"></canvas></div>
+ </section>
+
+ <section class="card" id="consCard" hidden>
+  <div class="ch">
+   <div><h2>Verbrauch</h2><div class="note" id="consNote">kWh aus dem Netz</div></div>
+   <div class="seg" role="group" aria-label="Zeitraum">
+    <button type="button" data-cv="hourly" aria-pressed="true">48 Stunden</button>
+    <button type="button" data-cv="daily" aria-pressed="false">30 Tage</button>
+   </div>
+  </div>
+  <div class="fig"><canvas id="cCons" aria-label="Verbrauch als Balkendiagramm"></canvas></div>
+  <div class="legend" id="consLegend"></div>
+ </section>
+
+ <p class="note" id="foot">Preise alle 15 min, Verbrauch alle 30 min neu geladen. Stündliche Verbrauchsdaten liefert Tibber mit etwas Verzögerung.</p>
+</main>
+
+<script>
+{
+const API='https://api.tibber.com/v1-beta/gql';
+const DEMO='5K4MVS-OjfWhK_4yrjOlFe1F6kJXPVf7eQYggo8ebAE';
+const $=id=>document.getElementById(id);
+const nf1=new Intl.NumberFormat('de-DE',{minimumFractionDigits:1,maximumFractionDigits:1});
+const nf2=new Intl.NumberFormat('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
+const nf0=new Intl.NumberFormat('de-DE',{maximumFractionDigits:0});
+const LV={VERY_CHEAP:['sehr günstig','--vc'],CHEAP:['günstig','--c'],NORMAL:['normal','--n'],EXPENSIVE:['teuer','--e'],VERY_EXPENSIVE:['sehr teuer','--ve']};
+const st={token:null,homes:[],home:null,wsUrl:null,res:'QUARTER_HOURLY',resOK:true,cv:'hourly',prices:[],cur:'EUR',cons:[],daily:[],prod:[],live:[],liveAcc:null,ws:null,retry:null,charts:{}};
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+const css=n=>getComputedStyle(document.body).getPropertyValue(n).trim()||'#888';
+const ct=v=>v==null?'–':nf1.format(v*100);
+const hm=d=>d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+const dayLbl=d=>d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit'});
+const sod=(o=0)=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+o);return d};
+
+function msg(t,err){const m=$('msg');if(!t){m.hidden=true;return}m.hidden=false;m.className='msg'+(err?' err':'');m.textContent=t}
+
+async function gql(query){
+ let r;
+ try{r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+st.token},body:JSON.stringify({query})})}
+ catch(e){throw new Error('Keine Verbindung zur Tibber-API. Internet prüfen – oder der Browser blockiert die Anfrage (dann die Datei in Chrome/Edge/Firefox öffnen).')}
+ if(r.status===401||r.status===403)throw new Error('Tibber lehnt den Token ab (ungültig oder abgelaufen).');
+ const j=await r.json().catch(()=>({}));
+ if(!j.data&&j.errors)throw new Error('Tibber-API: '+j.errors.map(e=>e.message).join('; '));
+ if(!j.data)throw new Error('Unerwartete Antwort der Tibber-API (HTTP '+r.status+').');
+ return j;
+}
+
+/* ---------- Laden ---------- */
+async function connect(token,remember){
+ st.token=token;msg('Verbinde mit Tibber …');
+ try{
+  const j=await gql('{viewer{websocketSubscriptionUrl homes{id appNickname address{address1 city} features{realTimeConsumptionEnabled}}}}');
+  st.wsUrl=j.data.viewer.websocketSubscriptionUrl;st.homes=j.data.viewer.homes||[];
+  if(!st.homes.length)throw new Error('Unter diesem Konto ist kein Zuhause hinterlegt.');
+  if(remember&&token!==DEMO)store.set('tibberToken',token);
+  const sel=$('homeSel');sel.textContent='';
+  st.homes.forEach(h=>{const o=document.createElement('option');o.value=h.id;o.textContent=h.appNickname||h.address?.address1||'Zuhause';sel.appendChild(o)});
+  const last=store.get('tibberHome');sel.value=st.homes.some(h=>h.id===last)?last:st.homes[0].id;
+  sel.hidden=st.homes.length<2;$('refreshBtn').hidden=false;$('forgetBtn').hidden=!store.get('tibberToken');
+  $('setup').hidden=true;['priceCard','consCard'].forEach(i=>$(i).hidden=false);
+  msg(token===DEMO?'Demodaten von Tibber (Beispielhaushalt) – für deine eigenen Werte oben „Token" wählen.':'');
+  await selectHome(sel.value);
+ }catch(e){msg(e.message,true);$('setup').hidden=false}
+}
+
+async function selectHome(id){
+ st.home=st.homes.find(h=>h.id===id);store.set('tibberHome',id);
+ const a=st.home.address;$('sub').textContent='Tibber · '+(st.home.appNickname||'')+(a?(st.home.appNickname?' · ':'')+[a.address1,a.city].filter(Boolean).join(', '):'');
+ st.live=[];st.liveAcc=null;
+ await Promise.all([loadPrices(),loadCons()]);
+ startLive();
+}
+
+async function loadPrices(){
+ const id=JSON.stringify(st.home.id);
+ const body='{current{total energy tax startsAt level currency} today{total energy tax startsAt level} tomorrow{total energy tax startsAt level}}';
+ const q=r=>`{viewer{home(id:${id}){currentSubscription{priceInfo${r?`(resolution:${r})`:''}${body}}}}}`;
+ try{
+  let j;
+  if(st.resOK){try{j=await gql(q(st.res))}catch(e){st.resOK=false;document.querySelector('[data-res="QUARTER_HOURLY"]').disabled=true}}
+  if(!st.resOK){st.res='HOURLY';j=await gql(q(''))}
+  const pi=j.data.viewer.home?.currentSubscription?.priceInfo;
+  if(!pi)throw new Error('Kein aktiver Tibber-Vertrag mit Preisdaten für dieses Zuhause.');
+  st.cur=pi.current?.currency||'EUR';
+  st.prices=[...(pi.today||[]),...(pi.tomorrow||[])].map(p=>({t:new Date(p.startsAt),v:p.total,e:p.energy,x:p.tax,l:p.level}));
+  st.hasTomorrow=(pi.tomorrow||[]).length>0;
+  $('priceNote').textContent='ct/kWh inkl. Steuern und Abgaben'+(st.hasTomorrow?'':' · Preise für morgen kommen meist gegen 13 Uhr');
+  syncSeg();drawPrice();updateKpis();stamp();
+ }catch(e){msg(e.message,true)}
+}
+
+async function loadCons(){
+ const id=JSON.stringify(st.home.id);
+ try{
+  const j=await gql(`{viewer{home(id:${id}){h:consumption(resolution:HOURLY,last:48){nodes{from consumption cost unitPrice}} d:consumption(resolution:DAILY,last:31){nodes{from consumption cost}} m:consumption(resolution:MONTHLY,last:2){nodes{from consumption cost}}}}}`);
+  const h=j.data.viewer.home;
+  st.cons=(h?.h?.nodes||[]).map(n=>({t:new Date(n.from),v:n.consumption,c:n.cost,p:n.unitPrice}));
+  st.dailyAll=(h?.d?.nodes||[]).map(n=>({t:new Date(n.from),v:n.consumption,c:n.cost}));
+  st.daily=st.dailyAll.slice(-30);
+  st.monthly=(h?.m?.nodes||[]).map(n=>({t:new Date(n.from),v:n.consumption,c:n.cost}));
+ }catch(e){msg(e.message,true)}
+ try{
+  const j=await gql(`{viewer{home(id:${JSON.stringify(st.home.id)}){h:production(resolution:HOURLY,last:48){nodes{from production profit}} d:production(resolution:DAILY,last:30){nodes{from production profit}}}}}`);
+  const h=j.data.viewer.home;
+  st.prod=(h?.h?.nodes||[]).map(n=>({t:+new Date(n.from),v:n.production,c:n.profit}));
+  st.prodD=(h?.d?.nodes||[]).map(n=>({t:+new Date(n.from),v:n.production,c:n.profit}));
+ }catch(e){st.prod=[];st.prodD=[]}
+ drawCons();updateKpis();stamp();
+}
+
+/* ---------- Live (Tibber Pulse) ---------- */
+function stopLive(){clearTimeout(st.retry);if(st.ws){const w=st.ws;st.ws=null;try{w.close()}catch(e){}}}
+function startLive(){
+ stopLive();
+ const ok=st.wsUrl&&st.home?.features?.realTimeConsumptionEnabled;
+ $('liveCard').hidden=!ok;$('kLiveBox').hidden=!ok;
+ if(!ok)return;
+ $('liveNote').textContent='Tibber Pulse · verbinde …';
+ let ws;try{ws=new WebSocket(st.wsUrl,'graphql-transport-ws')}catch(e){$('liveNote').textContent='Live-Verbindung nicht möglich';return}
+ st.ws=ws;
+ ws.onopen=()=>ws.send(JSON.stringify({type:'connection_init',payload:{token:st.token}}));
+ ws.onmessage=ev=>{
+  let m;try{m=JSON.parse(ev.data)}catch(e){return}
+  if(m.type==='connection_ack')ws.send(JSON.stringify({id:'live',type:'subscribe',payload:{query:`subscription{liveMeasurement(homeId:${JSON.stringify(st.home.id)}){timestamp power powerProduction accumulatedConsumption accumulatedCost currency minPower maxPower averagePower}}`}}));
+  else if(m.type==='ping')ws.send(JSON.stringify({type:'pong'}));
+  else if(m.type==='next'&&m.payload?.data?.liveMeasurement)onLive(m.payload.data.liveMeasurement);
+  else if(m.type==='error')$('liveNote').textContent='Live-Fehler: '+(m.payload?.[0]?.message||'unbekannt');
+ };
+ ws.onclose=()=>{if(st.ws===ws){$('liveNote').textContent='Live-Verbindung getrennt – neuer Versuch in 30 s';st.retry=setTimeout(startLive,30000)}};
+}
+function onLive(d){
+ const t=new Date(d.timestamp);
+ st.live.push({t,p:d.power??0,g:d.powerProduction??0});
+ const cut=Date.now()-15*60000;while(st.live.length&&st.live[0].t<cut)st.live.shift();
+ st.liveAcc=d;
+ $('kLive').innerHTML='';$('kLive').append(nf0.format(d.power??0));const s=document.createElement('small');s.textContent='W';$('kLive').append(s);
+ $('kLiveH').textContent=(d.powerProduction>0?'Einspeisung '+nf0.format(d.powerProduction)+' W · ':'')+'Ø '+nf0.format(d.averagePower??0)+' W heute';
+ $('liveNote').textContent='Tibber Pulse · letzter Wert '+hm(t)+':'+String(t.getSeconds()).padStart(2,'0')+' · letzte 15 Minuten';
+ drawLive();updateKpis();
+}
+
+/* ---------- Kennzahlen ---------- */
+function slotLen(){return st.prices.length>1?(st.prices[1].t-st.prices[0].t):3600000}
+function curIdx(){const n=Date.now(),L=slotLen();return st.prices.findIndex(p=>n>=+p.t&&n<+p.t+L)}
+function setV(id,val,unit){const el=$(id);el.textContent=val;if(unit){const s=document.createElement('small');s.textContent=unit;el.append(s)}}
+function updateKpis(){
+ const P=st.prices;
+ if(P.length){
+  const i=curIdx(),c=P[i];
+  if(c){setV('kNow',ct(c.v),'ct');const h=$('kNowH');h.textContent='';const d=document.createElement('span');d.className='dot';d.style.background=css((LV[c.l]||LV.NORMAL)[1]);h.append(d,(LV[c.l]||['–'])[0]+' · seit '+hm(c.t))}
+  const fut=P.slice(Math.max(i,0));const mn=fut.reduce((a,b)=>b.v<a.v?b:a,fut[0]);
+  if(mn){setV('kMin',ct(mn.v),'ct');$('kMinH').textContent=(mn.t>=sod(1)?'morgen ':'heute ')+hm(mn.t)+' Uhr'}
+  const td=P.filter(p=>p.t>=sod(0)&&p.t<sod(1));
+  if(td.length){const avg=td.reduce((a,b)=>a+b.v,0)/td.length;setV('kAvg',ct(avg),'ct');$('kAvgH').textContent='min '+ct(Math.min(...td.map(p=>p.v)))+' · max '+ct(Math.max(...td.map(p=>p.v)))+' ct'}
+ }
+ let kwh=null,cost=null,src='';
+ if(st.liveAcc&&st.liveAcc.accumulatedConsumption!=null){kwh=st.liveAcc.accumulatedConsumption;cost=st.liveAcc.accumulatedCost;src='live'}
+ else{const td=st.cons.filter(c=>c.t>=sod(0)&&c.v!=null);if(td.length){kwh=td.reduce((a,b)=>a+b.v,0);cost=td.reduce((a,b)=>a+(b.c||0),0);src='bis '+hm(new Date(+td[td.length-1].t+3600000))+' Uhr'}}
+ if(kwh!=null){setV('kDay',nf1.format(kwh),'kWh');$('kDayH').textContent=src==='live'?'live vom Pulse':(src||'')}
+ else{setV('kDay','–');$('kDayH').textContent='noch keine Daten für heute'}
+ const eur=st.cur==='EUR'?'€':st.cur;
+ if(cost!=null){setV('kCost',nf2.format(cost),eur);$('kCostH').textContent=(kwh?'Ø '+ct(cost/kwh)+' ct/kWh · ':'')+(src==='live'?'live':src)}
+ else{setV('kCost','–');$('kCostH').textContent='noch keine Daten für heute'}
+ /* Monat: abgeschlossene Tage (Tageswerte, sonst Stundenwerte) + heute */
+ const m0=new Date(sod(0));m0.setDate(1);
+ if(st.dailyAll||st.cons.length){
+  let mc=0,mk=0,miss=0;
+  for(let d=new Date(m0);d<sod(0);d.setDate(d.getDate()+1)){
+   const e=new Date(d);e.setDate(e.getDate()+1);
+   const dn=(st.dailyAll||[]).find(x=>+x.t===+d&&x.c!=null);
+   if(dn){mc+=dn.c;mk+=dn.v||0;continue}
+   const hs=st.cons.filter(x=>x.t>=d&&x.t<e&&x.c!=null);
+   if(hs.length){mc+=hs.reduce((a,b)=>a+b.c,0);mk+=hs.reduce((a,b)=>a+(b.v||0),0)}else miss++;
+  }
+  mc+=cost||0;mk+=kwh||0;
+  $('kMonL').textContent='Kosten '+m0.toLocaleDateString('de-DE',{month:'long'});
+  setV('kMon',nf2.format(mc),eur);
+  const dim=new Date(m0.getFullYear(),m0.getMonth()+1,0).getDate();
+  const el=(Date.now()-m0)/86400000;
+  const parts=[nf0.format(mk)+' kWh'];
+  if(el>=3&&!miss)parts.push('Prognose ~'+nf0.format(mc/el*dim)+' '+eur);
+  const pm=(st.monthly||[]).find(x=>x.t<m0&&x.c!=null&&x.t.getMonth()===(m0.getMonth()+11)%12);
+  if(pm)parts.push(pm.t.toLocaleDateString('de-DE',{month:'short'}).replace('.','')+' '+nf0.format(pm.c)+' '+eur);
+  if(miss)parts.push(miss+' Tag(e) ohne Daten');
+  const h=$('kMonH');h.textContent=parts.join(' · ');h.title=parts.join(' · ');
+ }
+}
+function stamp(){const n=new Date();$('foot').textContent='Zuletzt aktualisiert '+hm(n)+' Uhr. Preise alle 15 min, Verbrauch alle 30 min neu geladen; stündliche Verbrauchsdaten liefert Tibber mit etwas Verzögerung.'}
+
+/* ---------- Diagramme ---------- */
+function baseOpts(){
+ const ink=css('--mut'),grid=css('--line');
+ return{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},
+  plugins:{legend:{display:false},tooltip:{backgroundColor:css('--ink'),titleColor:css('--card'),bodyColor:css('--card'),footerColor:css('--card'),padding:10,cornerRadius:8,displayColors:true,boxPadding:4}},
+  scales:{x:{grid:{display:false},border:{color:grid},ticks:{color:ink,maxRotation:0,autoSkip:false,font:{size:12}}},
+          y:{beginAtZero:true,grid:{color:grid},border:{display:false},ticks:{color:ink,font:{size:12}}}}};
+}
+function mk(key,canvas,cfg){if(st.charts[key])st.charts[key].destroy();if(!window.Chart){msg('Diagramm-Bibliothek konnte nicht geladen werden (Internetverbindung?).',true);return}st.charts[key]=new Chart($(canvas),cfg)}
+function alpha(hex,a){const h=hex.replace('#','');if(h.length!==6)return hex;return'rgba('+parseInt(h.slice(0,2),16)+','+parseInt(h.slice(2,4),16)+','+parseInt(h.slice(4,6),16)+','+a+')'}
+
+const nowLine={id:'nowLine',afterDatasetsDraw(c,_,o){
+ const{ctx,chartArea:a,scales:{x}}=c;ctx.save();ctx.font='12px '+getComputedStyle(document.body).fontFamily;
+ const half=(x.getPixelForValue(1)-x.getPixelForValue(0))/2;
+ for(const m of o.marks||[]){const X=x.getPixelForValue(m.i)+(m.edge?-half:(m.pos||0)*half);
+  ctx.strokeStyle=m.color;ctx.lineWidth=m.w||1;ctx.setLineDash(m.dash||[]);ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke();
+  if(m.label){ctx.fillStyle=m.color;ctx.textAlign='left';ctx.fillText(m.label,X+4,a.top+12)}}
+ ctx.restore()}};
+
+function drawPrice(){
+ const P=st.prices;if(!P.length)return;
+ const i=curIdx(),L=slotLen(),narrow=$('cPrice').parentElement.clientWidth<520;
+ const step=Math.max(1,Math.round((narrow?6:3)*3600000/L));
+ const col=P.map((p,k)=>{const c=css((LV[p.l]||LV.NORMAL)[1]);return k<i?alpha(c,.35):c});
+ const tm=P.findIndex(p=>p.t>=sod(1));
+ const marks=[];if(i>=0)marks.push({i,pos:((Date.now()-P[i].t)/L)*2-1,color:css('--ink'),w:1.5,label:'jetzt'});
+ if(tm>0)marks.push({i:tm,edge:true,color:css('--mut'),dash:[4,4],label:'morgen'});
+ const o=baseOpts();
+ o.scales.x.ticks.callback=(v,k)=>k%step===0?(P[k].t.getHours()===0&&P[k].t.getMinutes()===0&&k>0?dayLbl(P[k].t).split(',')[0]:String(P[k].t.getHours()).padStart(2,'0')):'';
+ o.scales.y.ticks.callback=v=>nf0.format(v);o.scales.y.title={display:!narrow,text:'ct/kWh',color:css('--mut')};
+ o.plugins.tooltip.callbacks={
+  title:it=>{const p=P[it[0].dataIndex];return dayLbl(p.t)+'  '+hm(p.t)+'–'+hm(new Date(+p.t+L))},
+  label:it=>{const p=P[it.dataIndex];return' '+ct(p.v)+' ct/kWh · '+(LV[p.l]||['–'])[0]},
+  footer:it=>{const p=P[it[0].dataIndex];return p.e!=null?'Energie '+ct(p.e)+' ct · Steuern/Abgaben '+ct(p.x)+' ct':''}};
+ o.plugins.nowLine={marks};
+ mk('price','cPrice',{type:'bar',data:{labels:P.map(p=>hm(p.t)),datasets:[{data:P.map(p=>p.v*100),backgroundColor:col,borderRadius:{topLeft:3,topRight:3},borderSkipped:'bottom',categoryPercentage:L<3600000?.92:.8,barPercentage:.9}]},options:o,plugins:[nowLine]});
+ const used=[...new Set(P.map(p=>p.l))];
+ $('lvlLegend').innerHTML=Object.keys(LV).filter(k=>used.includes(k)).map(k=>`<span><i style="background:${css(LV[k][1])}"></i>${LV[k][0]}</span>`).join('')+'<span>Stufe von Tibber, relativ zum Preis der letzten Tage</span>';
+}
+
+function drawCons(){
+ const daily=st.cv==='daily',C=daily?st.daily:st.cons,PR=daily?(st.prodD||[]):(st.prod||[]);
+ if(!C.length){$('consNote').textContent='Noch keine Verbrauchsdaten verfügbar';if(st.charts.cons)st.charts.cons.destroy();return}
+ const pm=new Map(PR.map(p=>[p.t,p]));const hasProd=PR.some(p=>p.v>0);
+ const narrow=$('cCons').parentElement.clientWidth<520;
+ const o=baseOpts();
+ const step=daily?(narrow?7:3):(narrow?12:6);
+ o.scales.x.ticks.callback=(v,k)=>{if(k%step)return'';const t=C[k].t;return daily?t.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'}):(t.getHours()===0?dayLbl(t).split(',')[0]:String(t.getHours()).padStart(2,'0'))};
+ o.scales.y.ticks.callback=v=>nf1.format(v);o.scales.y.title={display:!narrow,text:'kWh',color:css('--mut')};
+ o.plugins.tooltip.callbacks={
+  title:it=>{const t=C[it[0].dataIndex].t;return daily?t.toLocaleDateString('de-DE',{weekday:'long',day:'2-digit',month:'2-digit'}):dayLbl(t)+'  '+hm(t)+'–'+hm(new Date(+t+3600000))},
+  label:it=>{const k=it.dataIndex;if(it.datasetIndex===0){const c=C[k];return c.v==null?' Bezug: noch keine Daten':' Bezug '+nf2.format(c.v)+' kWh'+(c.c!=null?' · '+nf2.format(c.c)+' €':'')}
+   const p=pm.get(+C[k].t);return p&&p.v!=null?' Einspeisung '+nf2.format(p.v)+' kWh'+(p.c!=null?' · '+nf2.format(p.c)+' €':''):' Einspeisung –'},
+  footer:it=>{const c=C[it[0].dataIndex];return!daily&&c.p!=null?'Preis '+ct(c.p)+' ct/kWh':(daily&&c.v&&c.c!=null?'Ø '+ct(c.c/c.v)+' ct/kWh':'')}};
+ const ds=[{label:'Bezug',data:C.map(c=>c.v),backgroundColor:css('--s1'),borderRadius:{topLeft:3,topRight:3},borderSkipped:'bottom',categoryPercentage:.85,barPercentage:.9}];
+ if(hasProd)ds.push({label:'Einspeisung',data:C.map(c=>pm.get(+c.t)?.v??null),backgroundColor:css('--s2'),borderRadius:{topLeft:3,topRight:3},borderSkipped:'bottom',categoryPercentage:.85,barPercentage:.9});
+ mk('cons','cCons',{type:'bar',data:{labels:C.map(c=>hm(c.t)),datasets:ds},options:o});
+ const sum=C.reduce((a,b)=>a+(b.v||0),0),cost=C.reduce((a,b)=>a+(b.c||0),0);
+ $('consNote').textContent=(daily?'Letzte 30 Tage':'Letzte 48 Stunden')+' · '+nf1.format(sum)+' kWh · '+nf2.format(cost)+' €';
+ $('consLegend').innerHTML=hasProd?`<span><i style="background:${css('--s1')}"></i>Bezug aus dem Netz</span><span><i style="background:${css('--s2')}"></i>Einspeisung ins Netz</span>`:'';
+}
+
+function drawLive(){
+ const L=st.live;if(!L.length)return;
+ const hasG=L.some(x=>x.g>0);const o=baseOpts();
+ o.scales.x.ticks.autoSkip=true;o.scales.x.ticks.maxTicksLimit=6;o.scales.y.ticks.callback=v=>nf0.format(v);o.scales.y.title={display:true,text:'W',color:css('--mut')};
+ o.plugins.tooltip.callbacks={label:it=>' '+it.dataset.label+' '+nf0.format(it.parsed.y)+' W'};
+ const ds=[{label:'Bezug',data:L.map(x=>x.p),borderColor:css('--s1'),backgroundColor:alpha(css('--s1'),.12),fill:true,borderWidth:2,pointRadius:0,pointHoverRadius:5,tension:.25}];
+ if(hasG)ds.push({label:'Einspeisung',data:L.map(x=>x.g),borderColor:css('--s2'),borderWidth:2,pointRadius:0,pointHoverRadius:5,tension:.25});
+ const labels=L.map(x=>hm(x.t)+':'+String(x.t.getSeconds()).padStart(2,'0'));
+ const c=st.charts.live;
+ if(c&&c.data.datasets.length===ds.length){c.data.labels=labels;ds.forEach((d,k)=>c.data.datasets[k].data=d.data);c.update('none');return}
+ mk('live','cLive',{type:'line',data:{labels,datasets:ds},options:o});
+}
+
+function syncSeg(){
+ document.querySelectorAll('[data-res]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.res===st.res)));
+ document.querySelectorAll('[data-cv]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cv===st.cv)));
+}
+function redrawAll(){drawPrice();drawCons();if(st.charts.live){st.charts.live.destroy();st.charts.live=null}drawLive();updateKpis()}
+
+/* ---------- Bedienung ---------- */
+$('goBtn').addEventListener('click',()=>{const t=$('tok').value.trim();if(!t){msg('Bitte zuerst den Token einfügen.',true);return}connect(t,$('remember').checked)});
+$('tok').addEventListener('keydown',e=>{if(e.key==='Enter')$('goBtn').click()});
+$('demoBtn').addEventListener('click',()=>connect(DEMO,false));
+$('setBtn').addEventListener('click',()=>{const s=$('setup');s.hidden=!s.hidden;$('forgetBtn').hidden=!store.get('tibberToken');if(!s.hidden)$('tok').focus()});
+$('forgetBtn').addEventListener('click',()=>{store.set('tibberToken',null);store.set('tibberHome',null);$('tok').value='';$('forgetBtn').hidden=true;msg('Gespeicherter Token wurde aus diesem Browser gelöscht.')});
+$('refreshBtn').addEventListener('click',()=>{if(st.home){loadPrices();loadCons()}});
+$('homeSel').addEventListener('change',e=>selectHome(e.target.value));
+document.querySelectorAll('[data-res]').forEach(b=>b.addEventListener('click',()=>{if(b.disabled||st.res===b.dataset.res)return;st.res=b.dataset.res;syncSeg();if(st.home)loadPrices()}));
+document.querySelectorAll('[data-cv]').forEach(b=>b.addEventListener('click',()=>{st.cv=b.dataset.cv;syncSeg();drawCons()}));
+const mq=matchMedia('(prefers-color-scheme: dark)');mq.addEventListener?.('change',redrawAll);
+let rz;const ro=new ResizeObserver(()=>{clearTimeout(rz);rz=setTimeout(()=>{if(st.prices.length)drawPrice();if(st.cons.length)drawCons()},200)});ro.observe(document.querySelector('main'));
+
+setInterval(()=>{if(st.home){drawPrice();updateKpis()}},60000);
+setInterval(()=>{if(st.home)loadPrices()},15*60000);
+setInterval(()=>{if(st.home)loadCons()},30*60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&st.home&&st.token&&!st.ws&&st.home.features?.realTimeConsumptionEnabled)startLive()});
+
+const saved=store.get('tibberToken');
+if(saved){$('remember').checked=true;connect(saved,true)}
+}
+</script>
+</body>
+</html>
